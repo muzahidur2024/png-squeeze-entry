@@ -241,7 +241,7 @@ function z(data: Uint8Array, strategy: number, level = 9): Buffer {
 }
 
 const CHAIN = 128;
-const ITERS = 3;
+const ITERS = 2;
 const RANK_LEVEL = 6;
 const TOPK = 1;
 
