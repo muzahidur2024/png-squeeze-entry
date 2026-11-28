@@ -5,6 +5,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deflateSync, inflateSync, constants as Z } from 'node:zlib';
+import { zopfliZlib } from './deflate.ts';
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
@@ -227,24 +228,37 @@ function z(data: Uint8Array, strategy: number, level = 9): Buffer {
   return deflateSync(data, { level, memLevel: 9, windowBits: 15, strategy });
 }
 
+const CHAIN = 256;
+const ITERS = 4;
+const RANK_LEVEL = 6;
+const TOPK = 1;
+
 function squeeze(rgba: Uint8Array, w: number, h: number): Buffer {
   const plans = reductions(w, h, rgba);
-  let best: Buffer | null = null;
-  const consider = (p: Plan, idat: Buffer) => {
-    const file = png(w, h, p.ct, idat, p.plte, p.trns);
-    if (!best || file.length < best.length) best = file;
-  };
+  // stage 1: rank (plan, filter) candidates by zlib size
+  const cands: { p: Plan; data: Uint8Array; size: number; idat: Buffer }[] = [];
   for (const p of plans) {
     const choosers: Chooser[] = p.ct === 3
       ? ['none', 'sub', 'up', 'paeth', 'minsum', 'bigrams']
       : ['none', 'sub', 'up', 'paeth', 'minsum', 'entropy', 'bigrams'];
     for (const how of choosers) {
       const data = filtered(p, w, h, how);
-      consider(p, z(data, Z.Z_DEFAULT_STRATEGY));
-      consider(p, z(data, Z.Z_FILTERED));
+      const idat = z(data, Z.Z_DEFAULT_STRATEGY, RANK_LEVEL);
+      cands.push({ p, data, size: idat.length, idat });
     }
   }
-  return best!;
+  cands.sort((x, y) => x.size - y.size);
+  let best = png(w, h, cands[0].p.ct, cands[0].idat, cands[0].p.plte, cands[0].p.trns);
+  // stage 2: optimal-parse deflate on the best few; verified by inflating before use
+  for (const c of cands.slice(0, TOPK)) {
+    const zz = zopfliZlib(c.data, { chain: CHAIN, iterations: ITERS, maxBlocks: 16 });
+    let ok = false;
+    try { ok = Buffer.compare(inflateSync(zz), Buffer.from(c.data.buffer, c.data.byteOffset, c.data.length)) === 0; } catch { ok = false; }
+    if (!ok) continue;
+    const file = png(w, h, c.p.ct, zz, c.p.plte, c.p.trns);
+    if (file.length < best.length) best = file;
+  }
+  return best;
 }
 
 for (const id of readdirSync(I).sort()) {
