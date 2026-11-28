@@ -249,7 +249,9 @@ function squeeze(rgba: Uint8Array, w: number, h: number): Buffer {
   let best = png(w, h, cands[0].p.ct, cands[0].idat, cands[0].p.plte, cands[0].p.trns);
   // stage 2: optimal-parse deflate on the best few; verified by inflating before use
   for (const c of cands.slice(0, TOPK)) {
-    const zz = zopfliZlib(c.data, { chain: CHAIN, iterations: ITERS, maxBlocks: 16 });
+    // fixed candidate distances: the same byte 1 to 4 rows above
+    const st = w * c.p.bpp + 1;
+    const zz = zopfliZlib(c.data, { chain: CHAIN, iterations: ITERS, maxBlocks: 16, extra: [st, 2 * st, 3 * st, 4 * st] });
     let ok = false;
     try { ok = Buffer.compare(inflateSync(zz), Buffer.from(c.data.buffer, c.data.byteOffset, c.data.length)) === 0; } catch { ok = false; }
     if (!ok) continue;

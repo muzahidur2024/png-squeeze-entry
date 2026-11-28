@@ -115,9 +115,11 @@ class Bits {
 }
 
 // ---------- match finding ----------
+let NICE = 258;
+export function setNice(v: number) { NICE = v; }
 interface Matches { off: Int32Array; len: Uint16Array; dist: Uint16Array; max: Uint16Array }
 
-function findMatches(data: Uint8Array, maxChain: number): Matches {
+function findMatches(data: Uint8Array, maxChain: number, extra: number[]): Matches {
   const n = data.length;
   const HBITS = 16, HSIZE = 1 << HBITS;
   const head = new Int32Array(HSIZE).fill(-1);
@@ -127,6 +129,7 @@ function findMatches(data: Uint8Array, maxChain: number): Matches {
   let L = new Uint16Array(cap), D = new Uint16Array(cap);
   let cnt = 0;
   const max = new Uint16Array(n);
+  const exLen = new Int32Array(extra.length);
   const push = (l: number, d: number) => {
     if (cnt >= cap) {
       cap *= 2;
@@ -161,6 +164,7 @@ function findMatches(data: Uint8Array, maxChain: number): Matches {
       let p = head[h];
       let chain = maxChain;
       let bestD = 0;
+      // fixed candidate distances (row above, two rows above) are measured after the chain walk
       while (p >= 0 && chain-- > 0) {
         const d = i - p;
         if (d > 32768) break;
@@ -172,10 +176,20 @@ function findMatches(data: Uint8Array, maxChain: number): Matches {
             best = l;
             bestD = d;
             push(l, d); // lengths in (previous best, l] are reachable at distance d
-            if (l >= limit) break;
+            if (l >= limit || l >= NICE) break;
           }
         }
         p = prev[p];
+      }
+      // fixed distances: lengths carried from the previous position (known to match one byte shorter), then
+      // extended; a candidate is added only where it reaches further than everything found so far
+      for (let e = 0; e < extra.length; e++) {
+        const dd = extra[e];
+        if (dd > i || dd > 32768) { exLen[e] = 0; continue; }
+        let l = exLen[e] > 1 ? Math.min(exLen[e] - 1, limit) : 0;
+        while (l < limit && data[i - dd + l] === data[i + l]) l++;
+        exLen[e] = l;
+        if (l > best && l >= 3) { push(l, dd); best = l; bestD = dd; }
       }
       max[i] = best >= 3 ? best : 0;
       carryLen = best >= 3 ? best : 0;
@@ -468,12 +482,12 @@ function adler32(d: Uint8Array): number {
   return ((b << 16) | a) >>> 0;
 }
 
-export interface Options { chain: number; iterations: number; maxBlocks: number }
+export interface Options { chain: number; iterations: number; maxBlocks: number; extra?: number[] }
 
 /** zlib stream of `data`, optimally parsed. */
 export function zopfliZlib(data: Uint8Array, opt: Options): Uint8Array {
   const n = data.length;
-  const m = findMatches(data, opt.chain);
+  const m = findMatches(data, opt.chain, opt.extra ?? []);
   // pass 1: whole-stream parse with a generic model, then iterate globally once to get a decent parse for splitting
   let c = initialCosts();
   const p = parse(data, m, 0, n, c);
