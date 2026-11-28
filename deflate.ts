@@ -143,7 +143,7 @@ function findMatches(data: Uint8Array, maxChain: number): Matches {
     if (i + 2 < n) {
       const h = hash(i);
       const limit = Math.min(258, n - i);
-      if (false) {
+      if (false as boolean) {
         // previous position had a match of length carryLen at carryDist; here it is at least carryLen-1
         // When the previous match was maximal (258) it is likely still long: verify extension cheaply.
         let l = carryLen - 1;
@@ -165,7 +165,8 @@ function findMatches(data: Uint8Array, maxChain: number): Matches {
         const d = i - p;
         if (d > 32768) break;
         if (data[p + best] === data[i + best] || best < 3) {
-          let l = 0;
+          // the previous position matched carryLen bytes at carryDist: here that distance is known to match carryLen-1
+          let l = d === carryDist && carryLen > 1 ? Math.min(carryLen - 1, limit) : 0;
           while (l < limit && data[p + l] === data[i + l]) l++;
           if (l > best) {
             best = l;
@@ -222,6 +223,10 @@ function initialCosts(): Costs {
 }
 
 // ---------- optimal parse (shortest path) ----------
+let LONG = 32;
+const BUCKET_END: number[] = [];
+for (let l = 3; l < 258; l++) if (LEN_SYM[l + 1] !== LEN_SYM[l]) BUCKET_END.push(l);
+export function setLong(v: number) { LONG = v; }
 /** Returns the parse as arrays: for each emitted item, length (1 = literal) and distance. */
 function parse(data: Uint8Array, m: Matches, start: number, end: number, c: Costs): { lens: Uint16Array; dists: Uint16Array; count: number } {
   const n = end - start;
@@ -247,9 +252,17 @@ function parse(data: Uint8Array, m: Matches, start: number, end: number, c: Cost
       const d = MD[j];
       if (hi > room) hi = room;
       const dcost = base + dc[distSym(d)];
-      if (hi - lo > 64 && j === b - 1 && hi >= 200) {
-        // long run: try just the maximal length and a short sample of the rest
-        for (let l = lo; l < lo + 16 && l <= hi; l++) {
+      if (hi - lo > LONG) {
+        // wide range: every length up to lo+15, then the last length of each length-code bucket (the furthest
+        // reach at each cost) and the maximal one
+        for (let l = lo; l < lo + 16; l++) {
+          const t = dcost + lenc[l];
+          if (t < cost[k + l]) { cost[k + l] = t; fromLen[k + l] = l; fromDist[k + l] = d; }
+        }
+        for (let e = 0; e < BUCKET_END.length; e++) {
+          const l = BUCKET_END[e];
+          if (l < lo + 16) continue;
+          if (l >= hi) break;
           const t = dcost + lenc[l];
           if (t < cost[k + l]) { cost[k + l] = t; fromLen[k + l] = l; fromDist[k + l] = d; }
         }
@@ -463,11 +476,10 @@ export function zopfliZlib(data: Uint8Array, opt: Options): Uint8Array {
   const m = findMatches(data, opt.chain);
   // pass 1: whole-stream parse with a generic model, then iterate globally once to get a decent parse for splitting
   let c = initialCosts();
-  let p = parse(data, m, 0, n, c);
+  const p = parse(data, m, 0, n, c);
   {
     const s = stats(data, 0, p.lens, p.dists, 0, p.count);
     c = costsFromStats(s.ll, s.dd);
-    p = parse(data, m, 0, n, c);
   }
   const cuts = splitPoints(data, p.lens, p.dists, p.count, opt.maxBlocks);
   const bounds = [0, ...cuts, n];

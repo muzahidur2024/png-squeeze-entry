@@ -228,8 +228,8 @@ function z(data: Uint8Array, strategy: number, level = 9): Buffer {
   return deflateSync(data, { level, memLevel: 9, windowBits: 15, strategy });
 }
 
-const CHAIN = 256;
-const ITERS = 4;
+const CHAIN = 64;
+const ITERS = 3;
 const RANK_LEVEL = 6;
 const TOPK = 1;
 
@@ -238,9 +238,7 @@ function squeeze(rgba: Uint8Array, w: number, h: number): Buffer {
   // stage 1: rank (plan, filter) candidates by zlib size
   const cands: { p: Plan; data: Uint8Array; size: number; idat: Buffer }[] = [];
   for (const p of plans) {
-    const choosers: Chooser[] = p.ct === 3
-      ? ['none', 'sub', 'up', 'paeth', 'minsum', 'bigrams']
-      : ['none', 'sub', 'up', 'paeth', 'minsum', 'entropy', 'bigrams'];
+    const choosers: Chooser[] = ['none', 'paeth', 'entropy', 'bigrams'];
     for (const how of choosers) {
       const data = filtered(p, w, h, how);
       const idat = z(data, Z.Z_DEFAULT_STRATEGY, RANK_LEVEL);
