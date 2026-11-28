@@ -228,7 +228,7 @@ function z(data: Uint8Array, strategy: number, level = 9): Buffer {
   return deflateSync(data, { level, memLevel: 9, windowBits: 15, strategy });
 }
 
-const CHAIN = 64;
+const CHAIN = 128;
 const ITERS = 3;
 const RANK_LEVEL = 6;
 const TOPK = 1;

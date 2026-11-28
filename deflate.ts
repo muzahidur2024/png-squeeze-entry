@@ -116,6 +116,8 @@ class Bits {
 
 // ---------- match finding ----------
 let NICE = 258;
+let HASH4 = true;
+export function setHash4(v: boolean) { HASH4 = v; }
 export function setNice(v: number) { NICE = v; }
 interface Matches { off: Int32Array; len: Uint16Array; dist: Uint16Array; max: Uint16Array }
 
@@ -138,12 +140,14 @@ function findMatches(data: Uint8Array, maxChain: number, extra: number[]): Match
     }
     L[cnt] = l; D[cnt] = d; cnt++;
   };
-  const hash = (i: number) => (((data[i] << 10) ^ (data[i + 1] << 5) ^ data[i + 2]) * 2654435761) >>> (32 - HBITS);
+  const hash = HASH4
+    ? (i: number) => Math.imul(data[i] | (data[i + 1] << 8) | (data[i + 2] << 16) | (data[i + 3] << 24), 0x9e3779b1) >>> (32 - HBITS)
+    : (i: number) => (((data[i] << 10) ^ (data[i + 1] << 5) ^ data[i + 2]) * 2654435761) >>> (32 - HBITS);
   // run-skip: inside a long match continuing from i-1 with the same distance, matches are derived cheaply
   let carryDist = 0, carryLen = 0;
   for (let i = 0; i < n; i++) {
     off[i] = cnt;
-    if (i + 2 < n) {
+    if (i + 3 < n) {
       const h = hash(i);
       const limit = Math.min(258, n - i);
       if (false as boolean) {
