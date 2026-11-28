@@ -240,6 +240,28 @@ function initialCosts(): Costs {
   return { lit, lenc, distc };
 }
 
+// ---------- greedy parse (longest match, lazy by one) for block splitting ----------
+let GREEDY = true;
+export function setGreedy(v: boolean) { GREEDY = v; }
+function greedy(m: Matches, n: number): { lens: Uint16Array; dists: Uint16Array; count: number } {
+  const lens = new Uint16Array(n), dists = new Uint16Array(n);
+  let count = 0;
+  const { off, len: ML, dist: MD } = m;
+  for (let i = 0; i < n;) {
+    const a = off[i], b = off[i + 1];
+    let l = 1, d = 0;
+    if (b > a) { l = Math.min(ML[b - 1], n - i); d = MD[b - 1]; }
+    if (l >= 3 && i + 1 < n) {
+      const a2 = off[i + 1], b2 = off[i + 2] ?? a2;
+      if (b2 > a2 && ML[b2 - 1] > l + 1) { l = 1; d = 0; }
+    }
+    if (l < 3) { l = 1; d = 0; }
+    lens[count] = l; dists[count] = d; count++;
+    i += l;
+  }
+  return { lens: lens.subarray(0, count), dists: dists.subarray(0, count), count };
+}
+
 // ---------- optimal parse (shortest path) ----------
 let LONG = 32;
 const BUCKET_END: number[] = [];
@@ -248,7 +270,7 @@ export function setLong(v: number) { LONG = v; }
 /** Returns the parse as arrays: for each emitted item, length (1 = literal) and distance. */
 function parse(data: Uint8Array, m: Matches, start: number, end: number, c: Costs): { lens: Uint16Array; dists: Uint16Array; count: number } {
   const n = end - start;
-  const cost = new Float64Array(n + 1).fill(Infinity);
+  const cost = new Float32Array(n + 1).fill(Infinity);
   const fromLen = new Uint16Array(n + 1);
   const fromDist = new Uint16Array(n + 1);
   cost[0] = 0;
@@ -494,7 +516,7 @@ export function zopfliZlib(data: Uint8Array, opt: Options): Uint8Array {
   const m = findMatches(data, opt.chain, opt.extra ?? []);
   // pass 1: whole-stream parse with a generic model, then iterate globally once to get a decent parse for splitting
   let c = initialCosts();
-  const p = parse(data, m, 0, n, c);
+  const p = GREEDY ? greedy(m, n) : parse(data, m, 0, n, c);
   {
     const s = stats(data, 0, p.lens, p.dists, 0, p.count);
     c = costsFromStats(s.ll, s.dd);

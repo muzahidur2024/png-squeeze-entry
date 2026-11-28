@@ -181,7 +181,7 @@ function filterRow(type: number, cur: Uint8Array, prev: Uint8Array | null, bpp: 
   }
 }
 
-type Chooser = 'none' | 'sub' | 'up' | 'avg' | 'paeth' | 'minsum' | 'entropy' | 'bigrams';
+type Chooser = 'none' | 'sub' | 'up' | 'avg' | 'paeth' | 'minsum' | 'entropy' | 'bigrams' | 'brute';
 
 function filtered(p: Plan, w: number, h: number, how: Chooser): Uint8Array {
   const stride = w * p.bpp;
@@ -195,6 +195,18 @@ function filtered(p: Plan, w: number, h: number, how: Chooser): Uint8Array {
     const o = y * (stride + 1);
     const fixed = { none: 0, sub: 1, up: 2, avg: 3, paeth: 4 } as Record<string, number>;
     if (how in fixed) { filterRow(fixed[how], cur, prev, p.bpp, out, o); continue; }
+    if (how === 'brute') {
+      // each row's filter by what zlib spends on it after the last 8 KiB already written
+      const dict = out.subarray(Math.max(0, o - 8192), o);
+      let bt = 0, bs = Infinity;
+      for (let t = 0; t < 5; t++) {
+        filterRow(t, cur, prev, p.bpp, trial, 0);
+        const sz = deflateSync(trial, dict.length ? { level: 1, memLevel: 9, dictionary: dict } : { level: 1, memLevel: 9 }).length;
+        if (sz < bs) { bs = sz; bt = t; }
+      }
+      filterRow(bt, cur, prev, p.bpp, out, o);
+      continue;
+    }
     let best = -1, bestCost = Infinity;
     for (let t = 0; t < 5; t++) {
       filterRow(t, cur, prev, p.bpp, trial, 0);
@@ -238,7 +250,8 @@ function squeeze(rgba: Uint8Array, w: number, h: number): Buffer {
   // stage 1: rank (plan, filter) candidates by zlib size
   const cands: { p: Plan; data: Uint8Array; size: number; idat: Buffer }[] = [];
   for (const p of plans) {
-    const choosers: Chooser[] = ['none', 'paeth', 'entropy', 'bigrams'];
+    // palettes always won unfiltered in testing; channel forms try three row-filter strategies
+    const choosers: Chooser[] = p.ct === 3 ? ['none'] : ['none', 'bigrams', 'brute'];
     for (const how of choosers) {
       const data = filtered(p, w, h, how);
       const idat = z(data, Z.Z_DEFAULT_STRATEGY, RANK_LEVEL);
